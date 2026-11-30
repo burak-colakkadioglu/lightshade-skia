@@ -153,8 +153,7 @@ pub const STAGES_COUNT: usize = Stage::GammaCompressSrgb as usize + 1;
 
 impl PixmapRef<'_> {
     #[inline(always)]
-    pub(crate) fn gather(&self, index: u32x8) -> [PremultipliedColorU8; highp::STAGE_WIDTH] {
-        let index: [u32; 8] = bytemuck::cast(index);
+    pub(crate) fn gather(&self, index: [u32; 8]) -> [PremultipliedColorU8; highp::STAGE_WIDTH] {
         let pixels = self.pixels();
         [
             pixels[index[0] as usize],
@@ -398,7 +397,7 @@ impl RasterPipelineBuilder {
     pub fn compile(self) -> RasterPipeline {
         if self.stages.is_empty() {
             return RasterPipeline {
-                kind: RasterPipelineKind::High {
+                kind: RasterPipelineKind::HighBaseline {
                     functions: ArrayVec::new(),
                     tail_functions: ArrayVec::new(),
                 },
@@ -406,93 +405,123 @@ impl RasterPipelineBuilder {
             };
         }
 
-        let is_lowp_compatible = self
-            .stages
-            .iter()
-            .all(|stage| !lowp::fn_ptr_eq(lowp::STAGES[*stage as usize], lowp::null_fn));
+        let is_lowp_compatible = self.stages.iter().all(|stage| {
+            !lowp::baseline::fn_ptr_eq(lowp::baseline::STAGES[*stage as usize], lowp::baseline::null_fn)
+        });
 
-        if self.force_hq_pipeline || !is_lowp_compatible {
-            let mut functions: ArrayVec<_, MAX_STAGES> = self
-                .stages
-                .iter()
-                .map(|stage| highp::STAGES[*stage as usize] as highp::StageFn)
-                .collect();
-            functions.push(highp::just_return as highp::StageFn);
+        let use_highp = self.force_hq_pipeline || !is_lowp_compatible;
 
-            // I wasn't able to reproduce Skia's load_8888_/store_8888_ performance.
-            // Skia uses fallthrough switch, which is probably the reason.
-            // In Rust, any branching in load/store code drastically affects the performance.
-            // So instead, we're using two "programs": one for "full stages" and one for "tail stages".
-            // While the only difference is the load/store methods.
-            let mut tail_functions = functions.clone();
-            for fun in &mut tail_functions {
-                if highp::fn_ptr(*fun) == highp::fn_ptr(highp::load_dst) {
-                    *fun = highp::load_dst_tail as highp::StageFn;
-                } else if highp::fn_ptr(*fun) == highp::fn_ptr(highp::store) {
-                    *fun = highp::store_tail as highp::StageFn;
-                } else if highp::fn_ptr(*fun) == highp::fn_ptr(highp::load_dst_u8) {
-                    *fun = highp::load_dst_u8_tail as highp::StageFn;
-                } else if highp::fn_ptr(*fun) == highp::fn_ptr(highp::store_u8) {
-                    *fun = highp::store_u8_tail as highp::StageFn;
-                } else if highp::fn_ptr(*fun) == highp::fn_ptr(highp::source_over_rgba) {
-                    // SourceOverRgba calls load/store manually, without the pipeline,
-                    // therefore we have to switch it too.
-                    *fun = highp::source_over_rgba_tail as highp::StageFn;
+        macro_rules! build_table {
+            ($tier:ident :: $sub:ident) => {{
+                let mut functions: ArrayVec<_, MAX_STAGES> = self
+                    .stages
+                    .iter()
+                    .map(|stage| $tier::$sub::STAGES[*stage as usize] as $tier::$sub::StageFn)
+                    .collect();
+                functions.push($tier::$sub::just_return as $tier::$sub::StageFn);
+
+                let mut tail_functions = functions.clone();
+                for fun in &mut tail_functions {
+                    if $tier::$sub::fn_ptr(*fun) == $tier::$sub::fn_ptr($tier::$sub::load_dst) {
+                        *fun = $tier::$sub::load_dst_tail as $tier::$sub::StageFn;
+                    } else if $tier::$sub::fn_ptr(*fun) == $tier::$sub::fn_ptr($tier::$sub::store) {
+                        *fun = $tier::$sub::store_tail as $tier::$sub::StageFn;
+                    } else if $tier::$sub::fn_ptr(*fun) == $tier::$sub::fn_ptr($tier::$sub::load_dst_u8) {
+                        *fun = $tier::$sub::load_dst_u8_tail as $tier::$sub::StageFn;
+                    } else if $tier::$sub::fn_ptr(*fun) == $tier::$sub::fn_ptr($tier::$sub::store_u8) {
+                        *fun = $tier::$sub::store_u8_tail as $tier::$sub::StageFn;
+                    } else if $tier::$sub::fn_ptr(*fun) == $tier::$sub::fn_ptr($tier::$sub::source_over_rgba) {
+                        *fun = $tier::$sub::source_over_rgba_tail as $tier::$sub::StageFn;
+                    }
                 }
-            }
+                (functions, tail_functions)
+            }};
+        }
 
-            RasterPipeline {
-                kind: RasterPipelineKind::High {
+        let kind = match (use_highp, crate::cpu::simd_level()) {
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            (true, crate::cpu::SimdLevel::Avx512) => {
+                let (functions, tail_functions) = build_table!(highp::avx512);
+                RasterPipelineKind::HighAvx512 {
                     functions,
                     tail_functions,
-                },
-                ctx: self.ctx,
-            }
-        } else {
-            let mut functions: ArrayVec<_, MAX_STAGES> = self
-                .stages
-                .iter()
-                .map(|stage| lowp::STAGES[*stage as usize] as lowp::StageFn)
-                .collect();
-            functions.push(lowp::just_return as lowp::StageFn);
-
-            // See above.
-            let mut tail_functions = functions.clone();
-            for fun in &mut tail_functions {
-                if lowp::fn_ptr(*fun) == lowp::fn_ptr(lowp::load_dst) {
-                    *fun = lowp::load_dst_tail as lowp::StageFn;
-                } else if lowp::fn_ptr(*fun) == lowp::fn_ptr(lowp::store) {
-                    *fun = lowp::store_tail as lowp::StageFn;
-                } else if lowp::fn_ptr(*fun) == lowp::fn_ptr(lowp::load_dst_u8) {
-                    *fun = lowp::load_dst_u8_tail as lowp::StageFn;
-                } else if lowp::fn_ptr(*fun) == lowp::fn_ptr(lowp::store_u8) {
-                    *fun = lowp::store_u8_tail as lowp::StageFn;
-                } else if lowp::fn_ptr(*fun) == lowp::fn_ptr(lowp::source_over_rgba) {
-                    // SourceOverRgba calls load/store manually, without the pipeline,
-                    // therefore we have to switch it too.
-                    *fun = lowp::source_over_rgba_tail as lowp::StageFn;
                 }
             }
-
-            RasterPipeline {
-                kind: RasterPipelineKind::Low {
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            (true, crate::cpu::SimdLevel::Avx2) => {
+                let (functions, tail_functions) = build_table!(highp::avx2);
+                RasterPipelineKind::HighAvx2 {
                     functions,
                     tail_functions,
-                },
-                ctx: self.ctx,
+                }
             }
+            (true, _) => {
+                let (functions, tail_functions) = build_table!(highp::baseline);
+                RasterPipelineKind::HighBaseline {
+                    functions,
+                    tail_functions,
+                }
+            }
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            (false, crate::cpu::SimdLevel::Avx512) => {
+                let (functions, tail_functions) = build_table!(lowp::avx512);
+                RasterPipelineKind::LowAvx512 {
+                    functions,
+                    tail_functions,
+                }
+            }
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            (false, crate::cpu::SimdLevel::Avx2) => {
+                let (functions, tail_functions) = build_table!(lowp::avx2);
+                RasterPipelineKind::LowAvx2 {
+                    functions,
+                    tail_functions,
+                }
+            }
+            (false, _) => {
+                let (functions, tail_functions) = build_table!(lowp::baseline);
+                RasterPipelineKind::LowBaseline {
+                    functions,
+                    tail_functions,
+                }
+            }
+        };
+
+        RasterPipeline {
+            kind,
+            ctx: self.ctx,
         }
     }
 }
 
 pub enum RasterPipelineKind {
-    High {
-        functions: ArrayVec<highp::StageFn, MAX_STAGES>,
-        tail_functions: ArrayVec<highp::StageFn, MAX_STAGES>,
+    HighBaseline {
+        functions: ArrayVec<highp::baseline::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<highp::baseline::StageFn, MAX_STAGES>,
     },
-    Low {
-        functions: ArrayVec<lowp::StageFn, MAX_STAGES>,
-        tail_functions: ArrayVec<lowp::StageFn, MAX_STAGES>,
+    #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+    HighAvx2 {
+        functions: ArrayVec<highp::avx2::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<highp::avx2::StageFn, MAX_STAGES>,
+    },
+    #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+    HighAvx512 {
+        functions: ArrayVec<highp::avx512::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<highp::avx512::StageFn, MAX_STAGES>,
+    },
+    LowBaseline {
+        functions: ArrayVec<lowp::baseline::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<lowp::baseline::StageFn, MAX_STAGES>,
+    },
+    #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+    LowAvx2 {
+        functions: ArrayVec<lowp::avx2::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<lowp::avx2::StageFn, MAX_STAGES>,
+    },
+    #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+    LowAvx512 {
+        functions: ArrayVec<lowp::avx512::StageFn, MAX_STAGES>,
+        tail_functions: ArrayVec<lowp::avx512::StageFn, MAX_STAGES>,
     },
 }
 
@@ -511,11 +540,11 @@ impl RasterPipeline {
         pixmap_dst: &mut SubPixmapMut,
     ) {
         match self.kind {
-            RasterPipelineKind::High {
+            RasterPipelineKind::HighBaseline {
                 ref functions,
                 ref tail_functions,
             } => {
-                highp::start(
+                highp::baseline::start(
                     functions.as_slice(),
                     tail_functions.as_slice(),
                     rect,
@@ -526,21 +555,82 @@ impl RasterPipeline {
                     pixmap_dst,
                 );
             }
-            RasterPipelineKind::Low {
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            RasterPipelineKind::HighAvx2 {
                 ref functions,
                 ref tail_functions,
-            } => {
-                lowp::start(
+            } => unsafe {
+                highp::avx2::start(
                     functions.as_slice(),
                     tail_functions.as_slice(),
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
                     &mut self.ctx,
-                    // lowp doesn't support pattern, so no `pixmap_src` for it.
+                    pixmap_src,
+                    pixmap_dst,
+                );
+            },
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            RasterPipelineKind::HighAvx512 {
+                ref functions,
+                ref tail_functions,
+            } => unsafe {
+                highp::avx512::start(
+                    functions.as_slice(),
+                    tail_functions.as_slice(),
+                    rect,
+                    aa_mask_ctx,
+                    mask_ctx,
+                    &mut self.ctx,
+                    pixmap_src,
+                    pixmap_dst,
+                );
+            },
+            RasterPipelineKind::LowBaseline {
+                ref functions,
+                ref tail_functions,
+            } => {
+                lowp::baseline::start(
+                    functions.as_slice(),
+                    tail_functions.as_slice(),
+                    rect,
+                    aa_mask_ctx,
+                    mask_ctx,
+                    &mut self.ctx,
                     pixmap_dst,
                 );
             }
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            RasterPipelineKind::LowAvx2 {
+                ref functions,
+                ref tail_functions,
+            } => unsafe {
+                lowp::avx2::start(
+                    functions.as_slice(),
+                    tail_functions.as_slice(),
+                    rect,
+                    aa_mask_ctx,
+                    mask_ctx,
+                    &mut self.ctx,
+                    pixmap_dst,
+                );
+            },
+            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+            RasterPipelineKind::LowAvx512 {
+                ref functions,
+                ref tail_functions,
+            } => unsafe {
+                lowp::avx512::start(
+                    functions.as_slice(),
+                    tail_functions.as_slice(),
+                    rect,
+                    aa_mask_ctx,
+                    mask_ctx,
+                    &mut self.ctx,
+                    pixmap_dst,
+                );
+            },
         }
     }
 }

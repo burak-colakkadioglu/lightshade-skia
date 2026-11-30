@@ -15,6 +15,8 @@
 
 #![allow(non_camel_case_types)]
 
+#[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+pub mod avx2;
 mod f32x16_t;
 mod f32x4_t;
 mod f32x8_t;

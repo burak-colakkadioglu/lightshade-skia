@@ -38,6 +38,7 @@ mod alpha_runs;
 mod blend_mode;
 mod blitter;
 mod color;
+mod cpu;
 mod edge;
 mod edge_builder;
 mod edge_clipper;

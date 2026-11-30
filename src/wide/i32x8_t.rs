@@ -75,11 +75,7 @@ impl i32x8 {
     pub fn cmp_lt(self, rhs: Self) -> Self {
         cfg_if::cfg_if! {
             if #[cfg(all(feature = "simd", target_feature = "avx2"))] {
-                // There is no `_mm256_cmpLT_epi32`, therefore we have to use
-                // `_mm256_cmpGT_epi32` and then invert the result.
-                let v = unsafe { _mm256_cmpgt_epi32(self.0, rhs.0) };
-                let all_bits = unsafe { _mm256_set1_epi16(-1) };
-                Self(unsafe { _mm256_xor_si256(v, all_bits) })
+                Self(unsafe { _mm256_cmpgt_epi32(rhs.0, self.0) })
             } else {
                 Self(self.0.cmp_lt(rhs.0), self.1.cmp_lt(rhs.1))
             }
