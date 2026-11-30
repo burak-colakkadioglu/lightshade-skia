@@ -1,12 +1,11 @@
 [package]
 name = "tiny-skia-path"
 version = "0.12.0"
-authors = ["Yevhenii Reizner <razrfalcon@gmail.com>"]
+authors = ["Yevhenii Reizner <razrfalcon@gmail.com>", "Burak Çolakkadıoğlu"]
 edition = "2021"
-description = "A tiny-skia Bezier path implementation"
-documentation = "https://docs.rs/tiny-skia-path/"
+description = "Bezier path implementation for lightshade-skia (fork of tiny-skia-path)."
 readme = "README.md"
-repository = "https://github.com/linebender/tiny-skia/tree/master/path"
+repository = "https://github.com/burak-colakkadioglu/lightshade-skia/tree/main/path"
 license = "BSD-3-Clause"
 keywords = ["graphics", "bezier", "path", "dash", "stroke"]
 categories = ["graphics"]

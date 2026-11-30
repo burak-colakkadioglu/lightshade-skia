@@ -1,7 +1,22 @@
-# tiny-skia
-![Build Status](https://github.com/linebender/tiny-skia/workflows/Rust/badge.svg)
-[![Crates.io](https://img.shields.io/crates/v/tiny-skia.svg)](https://crates.io/crates/tiny-skia)
-[![Documentation](https://docs.rs/tiny-skia/badge.svg)](https://docs.rs/tiny-skia)
+# lightshade-skia
+
+A fork of [`tiny-skia`](https://github.com/linebender/tiny-skia) with CPU/SIMD rendering optimizations for Lightshade Linux and standalone Rust 2D graphics.
+
+`lightshade-skia` keeps the `tiny-skia` / `tiny-skia-path` Cargo package names so it can be used as a zero-churn drop-in replacement via `[patch.crates-io]`, including for transitive consumers such as [`resvg`][resvg].
+
+## Using in your project
+
+Add the following to your workspace `Cargo.toml` (with `tiny-skia = "0.12"`):
+
+```toml
+[patch.crates-io]
+tiny-skia = { git = "https://github.com/burak-colakkadioglu/lightshade-skia" }
+tiny-skia-path = { git = "https://github.com/burak-colakkadioglu/lightshade-skia" }
+```
+
+## Upstream & Background
+
+Originally forked from [linebender/tiny-skia](https://github.com/linebender/tiny-skia) by Yevhenii Reizner (BSD-3-Clause).
 
 `tiny-skia` is a tiny [Skia] subset ported to Rust.
 

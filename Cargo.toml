@@ -1,12 +1,11 @@
 [package]
 name = "tiny-skia"
 version = "0.12.0"
-authors = ["Yevhenii Reizner <razrfalcon@gmail.com>"]
+authors = ["Yevhenii Reizner <razrfalcon@gmail.com>", "Burak Çolakkadıoğlu"]
 edition = "2021"
-description = "A tiny Skia subset ported to Rust."
-documentation = "https://docs.rs/tiny-skia/"
+description = "A fork of tiny-skia with CPU/SIMD rendering optimizations for Lightshade Linux and standalone Rust 2D graphics."
 readme = "README.md"
-repository = "https://github.com/linebender/tiny-skia"
+repository = "https://github.com/burak-colakkadioglu/lightshade-skia"
 license = "BSD-3-Clause"
 keywords = ["2d", "rendering", "skia"]
 categories = ["rendering"]
