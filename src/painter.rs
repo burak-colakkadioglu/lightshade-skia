@@ -217,28 +217,71 @@ impl PixmapMut<'_> {
         mask: Option<&Mask>,
     ) {
         // TODO: we probably can use tiler for rect too
-        if transform.is_identity() && !DrawTiler::required(self.width(), self.height()) {
-            if rect.right() <= 0.0
-                || rect.bottom() <= 0.0
-                || rect.left() >= self.width() as f32
-                || rect.top() >= self.height() as f32
-            {
-                return;
-            }
+        if !DrawTiler::required(self.width(), self.height())
+            && (transform.is_identity()
+                || (!paint.anti_alias
+                    && matches!(paint.shader, Shader::Pattern(_))
+                    && transform.kx == 0.0
+                    && transform.ky == 0.0
+                    && transform.sx > 0.0
+                    && transform.sy > 0.0
+                    && transform.sx.is_finite()
+                    && transform.sy.is_finite()
+                    && transform.tx.is_finite()
+                    && transform.ty.is_finite()))
+        {
+            if transform.is_identity() {
+                if rect.right() <= 0.0
+                    || rect.bottom() <= 0.0
+                    || rect.left() >= self.width() as f32
+                    || rect.top() >= self.height() as f32
+                {
+                    return;
+                }
 
-            let clip = self.size().to_screen_int_rect(0, 0);
+                let clip = self.size().to_screen_int_rect(0, 0);
 
-            let mask = mask.map(|mask| mask.as_submask());
-            let mut subpix = self.as_subpixmap();
-            let mut blitter = match RasterPipelineBlitter::new(paint, mask, &mut subpix) {
-                Some(v) => v,
-                None => return, // nothing to do, all good
-            };
+                let mask = mask.map(|mask| mask.as_submask());
+                let mut subpix = self.as_subpixmap();
+                let mut blitter = match RasterPipelineBlitter::new(paint, mask, &mut subpix) {
+                    Some(v) => v,
+                    None => return,
+                };
 
-            if paint.anti_alias {
-                scan::fill_rect_aa(&rect, &clip, &mut blitter);
-            } else {
-                scan::fill_rect(&rect, &clip, &mut blitter);
+                if paint.anti_alias {
+                    scan::fill_rect_aa(&rect, &clip, &mut blitter);
+                } else {
+                    scan::fill_rect(&rect, &clip, &mut blitter);
+                }
+            } else if let Some(tx_rect) = Rect::from_ltrb(
+                rect.left() * transform.sx + transform.tx,
+                rect.top() * transform.sy + transform.ty,
+                rect.right() * transform.sx + transform.tx,
+                rect.bottom() * transform.sy + transform.ty,
+            ) {
+                if tx_rect.right() <= 0.0
+                    || tx_rect.bottom() <= 0.0
+                    || tx_rect.left() >= self.width() as f32
+                    || tx_rect.top() >= self.height() as f32
+                {
+                    return;
+                }
+
+                let mut paint = paint.clone();
+                paint.shader.transform(transform);
+                let clip = self.size().to_screen_int_rect(0, 0);
+                let mask = mask.map(|mask| mask.as_submask());
+                let mut subpix = self.as_subpixmap();
+                let mut blitter = match RasterPipelineBlitter::new(&paint, mask, &mut subpix) {
+                    Some(v) => v,
+                    None => return,
+                };
+
+                if paint.anti_alias {
+                    scan::fill_rect_aa(&tx_rect, &clip, &mut blitter);
+                } else {
+                    scan::fill_rect(&tx_rect, &clip, &mut blitter);
+                }
             }
         } else {
             let path = PathBuilder::from_rect(rect);

@@ -334,31 +334,54 @@ pub fn try_draw_pixmap_fast(
     }
 
     let use_avx2 = matches!(simd_level(), SimdLevel::Avx2 | SimdLevel::Avx512);
-    for row in 0..copy_h {
-        let s_off = (sy0 + row) * src_stride + sx0;
-        let d_off = (uy0 + row) * dst_stride + ux0;
-        let s_row = &src_pixels[s_off..s_off + copy_w];
-        let d_row = &mut dst_pixels[d_off..d_off + copy_w];
-        if op_u16 == 255 {
-            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
-            if use_avx2 {
-                unsafe {
-                    src_over_row_avx2(s_row, d_row);
+    let run_strip = |dst_strip: &mut [PremultipliedColorU8], ry0: usize, ry1: usize| {
+        for row in ry0..ry1 {
+            let s_off = (sy0 + row) * src_stride + sx0;
+            let d_off = (row - ry0) * dst_stride + ux0;
+            let s_row = &src_pixels[s_off..s_off + copy_w];
+            let d_row = &mut dst_strip[d_off..d_off + copy_w];
+            if op_u16 == 255 {
+                #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+                if use_avx2 {
+                    unsafe {
+                        src_over_row_avx2(s_row, d_row);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            src_over_row_scalar(s_row, d_row);
-        } else {
-            #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
-            if use_avx2 {
-                unsafe {
-                    src_over_row_opacity_avx2(s_row, d_row, op_u16);
+                src_over_row_scalar(s_row, d_row);
+            } else {
+                #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+                if use_avx2 {
+                    unsafe {
+                        src_over_row_opacity_avx2(s_row, d_row, op_u16);
+                    }
+                    continue;
                 }
-                continue;
+                src_over_row_opacity_scalar(s_row, d_row, op_u16);
             }
-            src_over_row_opacity_scalar(s_row, d_row, op_u16);
         }
+    };
+
+    #[cfg(feature = "parallel")]
+    if copy_h >= 64 && copy_w * copy_h >= 260_000 && crate::parallel::max_threads() > 1 {
+        let dst_addr = dst_pixels.as_mut_ptr() as usize;
+        crate::parallel::parallel_rows(copy_h, 16, |ry0, ry1| {
+            let start = (uy0 + ry0) * dst_stride;
+            let len = (ry1 - ry0) * dst_stride;
+            let strip = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (dst_addr as *mut PremultipliedColorU8).add(start),
+                    len,
+                )
+            };
+            run_strip(strip, ry0, ry1);
+        });
+        let _ = use_avx2;
+        return true;
     }
+
+    let start = uy0 * dst_stride;
+    run_strip(&mut dst_pixels[start..start + copy_h * dst_stride], 0, copy_h);
     let _ = use_avx2;
     true
 }

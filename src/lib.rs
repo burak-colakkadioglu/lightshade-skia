@@ -47,6 +47,7 @@ mod geom;
 mod line_clipper;
 mod mask;
 mod math;
+mod parallel;
 mod path64;
 mod path_geometry;
 mod pipeline;

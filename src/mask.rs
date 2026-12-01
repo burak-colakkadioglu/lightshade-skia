@@ -161,6 +161,8 @@ impl Mask {
         SubPixmapMut {
             size: self.size,
             real_width: self.size.width() as usize,
+            y_offset: 0,
+            bpp: 1,
             data: &mut self.data,
         }
     }
@@ -173,6 +175,8 @@ impl Mask {
         Some(SubPixmapMut {
             size: rect.size(),
             real_width: self.size.width() as usize,
+            y_offset: 0,
+            bpp: 1,
             data: &mut self.data[offset..],
         })
     }

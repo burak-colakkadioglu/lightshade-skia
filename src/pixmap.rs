@@ -542,6 +542,8 @@ impl<'a> PixmapMut<'a> {
         SubPixmapMut {
             size: self.size(),
             real_width: self.width() as usize,
+            y_offset: 0,
+            bpp: BYTES_PER_PIXEL,
             data: self.data,
         }
     }
@@ -557,6 +559,8 @@ impl<'a> PixmapMut<'a> {
         Some(SubPixmapMut {
             size: rect.size(),
             real_width: self.width() as usize,
+            y_offset: 0,
+            bpp: BYTES_PER_PIXEL,
             data: &mut self.data[offset..],
         })
     }
@@ -586,6 +590,9 @@ pub struct SubPixmapMut<'a> {
     pub data: &'a mut [u8],
     pub size: IntSize,
     pub real_width: usize,
+    pub y_offset: usize,
+    #[allow(dead_code)]
+    pub bpp: usize,
 }
 
 impl SubPixmapMut<'_> {

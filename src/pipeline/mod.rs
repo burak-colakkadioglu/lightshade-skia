@@ -172,7 +172,7 @@ impl PixmapRef<'_> {
 impl SubPixmapMut<'_> {
     #[inline(always)]
     pub(crate) fn offset(&self, dx: usize, dy: usize) -> usize {
-        self.real_width * dy + dx
+        self.real_width * (dy - self.y_offset) + dx
     }
 
     #[inline(always)]
@@ -218,7 +218,7 @@ impl SubPixmapMut<'_> {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Copy, Clone, Default, Debug)]
 pub struct AAMaskCtx {
     pub pixels: [u8; 2],
     pub stride: u32,  // can be zero
@@ -252,7 +252,7 @@ impl MaskCtx<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Context {
     pub current_coverage: f32,
     pub sampler: SamplerCtx,
@@ -532,15 +532,17 @@ pub struct RasterPipeline {
 }
 
 impl RasterPipeline {
-    pub fn run(
-        &mut self,
+    #[inline(always)]
+    fn run_rect(
+        kind: &RasterPipelineKind,
         rect: &ScreenIntRect,
         aa_mask_ctx: AAMaskCtx,
         mask_ctx: MaskCtx,
+        ctx: &mut Context,
         pixmap_src: PixmapRef,
         pixmap_dst: &mut SubPixmapMut,
     ) {
-        match self.kind {
+        match *kind {
             RasterPipelineKind::HighBaseline {
                 ref functions,
                 ref tail_functions,
@@ -551,7 +553,7 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_src,
                     pixmap_dst,
                 );
@@ -567,7 +569,7 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_src,
                     pixmap_dst,
                 );
@@ -583,7 +585,7 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_src,
                     pixmap_dst,
                 );
@@ -598,7 +600,7 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_dst,
                 );
             }
@@ -613,7 +615,7 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_dst,
                 );
             },
@@ -628,11 +630,106 @@ impl RasterPipeline {
                     rect,
                     aa_mask_ctx,
                     mask_ctx,
-                    &mut self.ctx,
+                    ctx,
                     pixmap_dst,
                 );
             },
         }
+    }
+
+    pub fn run(
+        &mut self,
+        rect: &ScreenIntRect,
+        aa_mask_ctx: AAMaskCtx,
+        mask_ctx: MaskCtx,
+        pixmap_src: PixmapRef,
+        pixmap_dst: &mut SubPixmapMut,
+    ) {
+        #[cfg(feature = "parallel")]
+        {
+            let h = rect.height() as usize;
+            let px = rect.width() as usize * h;
+            let is_highp = matches!(
+                self.kind,
+                RasterPipelineKind::HighBaseline { .. }
+            ) || {
+                #[cfg(all(feature = "std", feature = "simd", target_arch = "x86_64"))]
+                {
+                    matches!(
+                        self.kind,
+                        RasterPipelineKind::HighAvx2 { .. } | RasterPipelineKind::HighAvx512 { .. }
+                    )
+                }
+                #[cfg(not(all(feature = "std", feature = "simd", target_arch = "x86_64")))]
+                {
+                    false
+                }
+            };
+            let threshold = if is_highp { 120_000 } else { 260_000 };
+            if h >= 64
+                && px >= threshold
+                && aa_mask_ctx.stride == 0
+                && pixmap_dst.y_offset == 0
+                && crate::parallel::max_threads() > 1
+            {
+                let row_bytes = pixmap_dst.real_width * pixmap_dst.bpp;
+                let dst_addr = pixmap_dst.data.as_mut_ptr() as usize;
+                let dst_len = pixmap_dst.data.len();
+                let dst_size = pixmap_dst.size;
+                let dst_real_width = pixmap_dst.real_width;
+                let dst_bpp = pixmap_dst.bpp;
+                let kind = &self.kind;
+                let base_ctx = &self.ctx;
+
+                crate::parallel::parallel_rows(h, 16, |ry0, ry1| {
+                    let y0 = rect.y() as usize + ry0;
+                    let y1 = rect.y() as usize + ry1;
+                    let byte_start = y0 * row_bytes;
+                    let byte_end = (y1 * row_bytes).min(dst_len);
+                    let strip_slice = unsafe {
+                        core::slice::from_raw_parts_mut(
+                            (dst_addr + byte_start) as *mut u8,
+                            byte_end - byte_start,
+                        )
+                    };
+                    let mut strip_dst = SubPixmapMut {
+                        data: strip_slice,
+                        size: dst_size,
+                        real_width: dst_real_width,
+                        y_offset: y0,
+                        bpp: dst_bpp,
+                    };
+                    let strip_rect = ScreenIntRect::from_xywh(
+                        rect.x(),
+                        y0 as u32,
+                        rect.width(),
+                        (ry1 - ry0) as u32,
+                    )
+                    .unwrap();
+                    let mut local_ctx = base_ctx.clone();
+                    Self::run_rect(
+                        kind,
+                        &strip_rect,
+                        aa_mask_ctx,
+                        mask_ctx,
+                        &mut local_ctx,
+                        pixmap_src,
+                        &mut strip_dst,
+                    );
+                });
+                return;
+            }
+        }
+
+        Self::run_rect(
+            &self.kind,
+            rect,
+            aa_mask_ctx,
+            mask_ctx,
+            &mut self.ctx,
+            pixmap_src,
+            pixmap_dst,
+        );
     }
 }
 

@@ -224,101 +224,133 @@ pub fn fill_rounded_rect(
     let stride = dst_w as usize;
     let mask_data = mask.map(|m| m.data());
     let pixels = dst.pixels_mut();
+    let total_rows = (iy1 - iy0) as usize;
+    #[cfg(feature = "parallel")]
+    let total_px = (ix1 - ix0) as usize * total_rows;
 
-    for py in iy0..iy1 {
-        let cy = py as f32 + 0.5;
-        let row_off = py as usize * stride;
+    let render_strip = |strip_pixels: &mut [PremultipliedColorU8], ry0: usize, ry1: usize| {
+        for py in (iy0 + ry0 as i32)..(iy0 + ry1 as i32) {
+            let cy = py as f32 + 0.5;
+            let abs_row = py as usize * stride;
+            let loc_row = (py - iy0 - ry0 as i32) as usize * stride;
 
-        if cy >= inner_t && cy <= inner_b {
-            let v_cov_f = ((cy - y0 + 0.5).min(y1 - cy + 0.5)).clamp(0.0, 1.0);
-            let v_cov = cov_to_u16(v_cov_f);
-            if v_cov == 0 {
-                continue;
-            }
-            for px in ix0..body_x0 {
-                let cx = px as f32 + 0.5;
-                let h_cov = ((cx - x0 + 0.5).min(x1 - cx + 0.5)).clamp(0.0, 1.0);
-                let cov = cov_to_u16(h_cov * v_cov_f);
-                let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
-            }
-            if body_x1 > body_x0 {
-                let s0 = row_off + body_x0 as usize;
-                let s1 = row_off + body_x1 as usize;
-                let m_slice = mask_data.map(|m| &m[s0..s1]);
-                blend_span(&mut pixels[s0..s1], m_slice, color, is_source, v_cov);
-            }
-            for px in body_x1..ix1 {
-                let cx = px as f32 + 0.5;
-                let h_cov = ((cx - x0 + 0.5).min(x1 - cx + 0.5)).clamp(0.0, 1.0);
-                let cov = cov_to_u16(h_cov * v_cov_f);
-                let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
-            }
-        } else {
-            let dy = if cy < inner_t { inner_t - cy } else { cy - inner_b };
-            let dy_sq = dy * dy;
-            if dy_sq >= r_out_sq {
-                continue;
-            }
-            let out_dx = (r_out_sq - dy_sq).sqrt();
-            let row_l = ((inner_l - out_dx).floor() as i32).clamp(ix0, ix1);
-            let row_r = ((inner_r + out_dx).ceil() as i32 + 1).clamp(row_l, ix1);
-
-            if dy_sq < r_in_sq {
-                let in_dx = (r_in_sq - dy_sq).sqrt();
-                let solid_l = ((inner_l - in_dx).ceil() as i32).clamp(row_l, row_r);
-                let solid_r = ((inner_r + in_dx).floor() as i32).clamp(solid_l, row_r);
-
-                for px in row_l..solid_l {
-                    let cx = px as f32 + 0.5;
-                    let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
-                    let cov = cov_to_u16(0.5 - sd);
-                    let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                    blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
+            if cy >= inner_t && cy <= inner_b {
+                let v_cov_f = ((cy - y0 + 0.5).min(y1 - cy + 0.5)).clamp(0.0, 1.0);
+                let v_cov = cov_to_u16(v_cov_f);
+                if v_cov == 0 {
+                    continue;
                 }
-                if solid_r > solid_l {
-                    let s0 = row_off + solid_l as usize;
-                    let s1 = row_off + solid_r as usize;
-                    let m_slice = mask_data.map(|m| &m[s0..s1]);
-                    blend_span(&mut pixels[s0..s1], m_slice, color, is_source, 255);
-                }
-                for px in solid_r..row_r {
+                for px in ix0..body_x0 {
                     let cx = px as f32 + 0.5;
-                    let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
-                    let cov = cov_to_u16(0.5 - sd);
-                    let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                    blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
+                    let h_cov = ((cx - x0 + 0.5).min(x1 - cx + 0.5)).clamp(0.0, 1.0);
+                    let cov = cov_to_u16(h_cov * v_cov_f);
+                    let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                    blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
+                }
+                if body_x1 > body_x0 {
+                    let ls0 = loc_row + body_x0 as usize;
+                    let ls1 = loc_row + body_x1 as usize;
+                    let ms0 = abs_row + body_x0 as usize;
+                    let ms1 = abs_row + body_x1 as usize;
+                    let m_slice = mask_data.map(|m| &m[ms0..ms1]);
+                    blend_span(&mut strip_pixels[ls0..ls1], m_slice, color, is_source, v_cov);
+                }
+                for px in body_x1..ix1 {
+                    let cx = px as f32 + 0.5;
+                    let h_cov = ((cx - x0 + 0.5).min(x1 - cx + 0.5)).clamp(0.0, 1.0);
+                    let cov = cov_to_u16(h_cov * v_cov_f);
+                    let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                    blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
                 }
             } else {
-                let flat_l = (inner_l.ceil() as i32).clamp(row_l, row_r);
-                let flat_r = (inner_r.floor() as i32).clamp(flat_l, row_r);
-                for px in row_l..flat_l {
-                    let cx = px as f32 + 0.5;
-                    let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
-                    let cov = cov_to_u16(0.5 - sd);
-                    let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                    blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
+                let dy = if cy < inner_t { inner_t - cy } else { cy - inner_b };
+                let dy_sq = dy * dy;
+                if dy_sq >= r_out_sq {
+                    continue;
                 }
-                if flat_r > flat_l {
-                    let v_cov = cov_to_u16(((cy - y0 + 0.5).min(y1 - cy + 0.5)).clamp(0.0, 1.0));
-                    if v_cov != 0 {
-                        let s0 = row_off + flat_l as usize;
-                        let s1 = row_off + flat_r as usize;
-                        let m_slice = mask_data.map(|m| &m[s0..s1]);
-                        blend_span(&mut pixels[s0..s1], m_slice, color, is_source, v_cov);
+                let out_dx = (r_out_sq - dy_sq).sqrt();
+                let row_l = ((inner_l - out_dx).floor() as i32).clamp(ix0, ix1);
+                let row_r = ((inner_r + out_dx).ceil() as i32 + 1).clamp(row_l, ix1);
+
+                if dy_sq < r_in_sq {
+                    let in_dx = (r_in_sq - dy_sq).sqrt();
+                    let solid_l = ((inner_l - in_dx).ceil() as i32).clamp(row_l, row_r);
+                    let solid_r = ((inner_r + in_dx).floor() as i32).clamp(solid_l, row_r);
+
+                    for px in row_l..solid_l {
+                        let cx = px as f32 + 0.5;
+                        let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
+                        let cov = cov_to_u16(0.5 - sd);
+                        let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                        blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
                     }
-                }
-                for px in flat_r..row_r {
-                    let cx = px as f32 + 0.5;
-                    let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
-                    let cov = cov_to_u16(0.5 - sd);
-                    let ma = mask_data.map_or(255, |m| m[row_off + px as usize]);
-                    blend_pixel(&mut pixels[row_off + px as usize], color, is_source, cov, ma);
+                    if solid_r > solid_l {
+                        let ls0 = loc_row + solid_l as usize;
+                        let ls1 = loc_row + solid_r as usize;
+                        let ms0 = abs_row + solid_l as usize;
+                        let ms1 = abs_row + solid_r as usize;
+                        let m_slice = mask_data.map(|m| &m[ms0..ms1]);
+                        blend_span(&mut strip_pixels[ls0..ls1], m_slice, color, is_source, 255);
+                    }
+                    for px in solid_r..row_r {
+                        let cx = px as f32 + 0.5;
+                        let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
+                        let cov = cov_to_u16(0.5 - sd);
+                        let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                        blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
+                    }
+                } else {
+                    let flat_l = (inner_l.ceil() as i32).clamp(row_l, row_r);
+                    let flat_r = (inner_r.floor() as i32).clamp(flat_l, row_r);
+                    for px in row_l..flat_l {
+                        let cx = px as f32 + 0.5;
+                        let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
+                        let cov = cov_to_u16(0.5 - sd);
+                        let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                        blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
+                    }
+                    if flat_r > flat_l {
+                        let v_cov = cov_to_u16(((cy - y0 + 0.5).min(y1 - cy + 0.5)).clamp(0.0, 1.0));
+                        if v_cov != 0 {
+                            let ls0 = loc_row + flat_l as usize;
+                            let ls1 = loc_row + flat_r as usize;
+                            let ms0 = abs_row + flat_l as usize;
+                            let ms1 = abs_row + flat_r as usize;
+                            let m_slice = mask_data.map(|m| &m[ms0..ms1]);
+                            blend_span(&mut strip_pixels[ls0..ls1], m_slice, color, is_source, v_cov);
+                        }
+                    }
+                    for px in flat_r..row_r {
+                        let cx = px as f32 + 0.5;
+                        let sd = rrect_sdf(cx, cy, half_w, half_h, mid_x, mid_y, r);
+                        let cov = cov_to_u16(0.5 - sd);
+                        let ma = mask_data.map_or(255, |m| m[abs_row + px as usize]);
+                        blend_pixel(&mut strip_pixels[loc_row + px as usize], color, is_source, cov, ma);
+                    }
                 }
             }
         }
+    };
+
+    #[cfg(feature = "parallel")]
+    if total_rows >= 64 && total_px >= 260_000 && crate::parallel::max_threads() > 1 {
+        let dst_addr = pixels.as_mut_ptr() as usize;
+        crate::parallel::parallel_rows(total_rows, 16, |ry0, ry1| {
+            let start = (iy0 as usize + ry0) * stride;
+            let len = (ry1 - ry0) * stride;
+            let strip = unsafe {
+                core::slice::from_raw_parts_mut(
+                    (dst_addr as *mut PremultipliedColorU8).add(start),
+                    len,
+                )
+            };
+            render_strip(strip, ry0, ry1);
+        });
+        return;
     }
+
+    let start = iy0 as usize * stride;
+    render_strip(&mut pixels[start..start + total_rows * stride], 0, total_rows);
 }
 
 pub fn stroke_rounded_rect(
