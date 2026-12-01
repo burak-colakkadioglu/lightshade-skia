@@ -219,9 +219,17 @@ impl Pixmap {
     /// Fills the entire pixmap with a specified color.
     pub fn fill(&mut self, color: Color) {
         let c = color.premultiply().to_color_u8();
-        for p in self.as_mut().pixels_mut() {
-            *p = c;
+        if c == PremultipliedColorU8::TRANSPARENT {
+            self.data.fill(0);
+        } else {
+            self.as_mut().pixels_mut().fill(c);
         }
+    }
+
+    #[allow(missing_docs)]
+    #[inline]
+    pub fn clear(&mut self) {
+        self.data.fill(0);
     }
 
     /// Returns the internal data.

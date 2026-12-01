@@ -61,30 +61,33 @@ pub struct BasicEdgeBuilder {
 
 impl BasicEdgeBuilder {
     pub fn new(clip_shift: i32) -> Self {
-        BasicEdgeBuilder {
-            edges: Vec::with_capacity(64), // TODO: stack array + fallback
-            clip_shift,
-        }
+        let mut edges = crate::scratch::take_edges();
+        edges.push(Edge::Line(LineEdge {
+            x: i32::MIN,
+            dx: 1,
+            first_y: i32::MIN,
+            last_y: i32::MIN,
+            ..LineEdge::default()
+        }));
+        BasicEdgeBuilder { edges, clip_shift }
     }
 
-    // Skia returns a linked list here, but it's a nightmare to use in Rust,
-    // so we're mimicking it with Vec.
     pub fn build_edges(
         path: &Path,
         clip: Option<&ShiftedIntRect>,
         clip_shift: i32,
     ) -> Option<Vec<Edge>> {
-        // If we're convex, then we need both edges, even if the right edge is past the clip.
-        // let can_cull_to_the_right = !path.isConvex();
-        let can_cull_to_the_right = false; // TODO: this
+        let can_cull_to_the_right = false;
 
         let mut builder = BasicEdgeBuilder::new(clip_shift);
         if !builder.build(path, clip, can_cull_to_the_right) {
             log::warn!("infinite or NaN segments detected during edges building");
+            crate::scratch::return_edges(builder.edges);
             return None;
         }
 
-        if builder.edges.len() < 2 {
+        if builder.edges.len() < 3 {
+            crate::scratch::return_edges(builder.edges);
             return None;
         }
 

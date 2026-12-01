@@ -62,6 +62,7 @@ use crate::wide::u32x8;
 mod blitter;
 #[rustfmt::skip] mod highp;
 #[rustfmt::skip] mod lowp;
+pub(crate) mod solid;
 
 const MAX_STAGES: usize = 32; // More than enough.
 

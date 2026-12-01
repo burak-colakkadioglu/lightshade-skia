@@ -52,7 +52,9 @@ mod path_geometry;
 mod pipeline;
 mod pixmap;
 mod scan;
+mod scratch;
 mod shaders;
+mod sprite;
 mod wide;
 
 mod painter; // Keep it under `pixmap` for a better order in the docs.

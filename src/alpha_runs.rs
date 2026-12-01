@@ -33,6 +33,16 @@ impl AlphaRuns {
         runs
     }
 
+    #[cfg(feature = "std")]
+    pub fn resize_and_reset(&mut self, width: LengthU32) {
+        let needed = (width.get() + 1) as usize;
+        if self.runs.len() < needed {
+            self.runs.resize(needed, None);
+            self.alpha.resize(needed, 0);
+        }
+        self.reset(width);
+    }
+
     /// Returns 0-255 given 0-256.
     pub fn catch_overflow(alpha: u16) -> AlphaU8 {
         debug_assert!(alpha <= 256);

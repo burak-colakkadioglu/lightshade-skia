@@ -119,10 +119,10 @@ pub fn fill_path_impl(
     };
     let mut edges = match BasicEdgeBuilder::build_edges(path, clip, shift_edges_up) {
         Some(v) => v,
-        None => return, // no edges to render, just return
+        None => return,
     };
 
-    edges.sort_by(|a, b| {
+    edges[1..].sort_unstable_by(|a, b| {
         let mut value_a = a.as_line().first_y;
         let mut value_b = b.as_line().first_y;
 
@@ -134,25 +134,21 @@ pub fn fill_path_impl(
         value_a.cmp(&value_b)
     });
 
-    for i in 0..edges.len() {
-        // 0 will be set later, so start with 1.
-        edges[i].prev = Some(i as u32 + 0);
-        edges[i].next = Some(i as u32 + 2);
-    }
-
     const EDGE_HEAD_Y: i32 = i32::MIN;
     const EDGE_TAIL_Y: i32 = i32::MAX;
 
-    edges.insert(
-        0,
-        Edge::Line(LineEdge {
-            prev: None,
-            next: Some(1),
-            x: i32::MIN,
-            first_y: EDGE_HEAD_Y,
-            ..LineEdge::default()
-        }),
-    );
+    edges[0] = Edge::Line(LineEdge {
+        prev: None,
+        next: Some(1),
+        x: i32::MIN,
+        first_y: EDGE_HEAD_Y,
+        ..LineEdge::default()
+    });
+
+    for i in 1..edges.len() {
+        edges[i].prev = Some(i as u32 - 1);
+        edges[i].next = Some(i as u32 + 1);
+    }
 
     edges.push(Edge::Line(LineEdge {
         prev: Some(edges.len() as u32 - 1),
@@ -176,14 +172,18 @@ pub fn fill_path_impl(
 
     let start_y = match u32::try_from(start_y) {
         Ok(v) => v,
-        Err(_) => return,
+        Err(_) => {
+            crate::scratch::return_edges(edges);
+            return;
+        }
     };
     let stop_y = match u32::try_from(stop_y) {
         Ok(v) => v,
-        Err(_) => return,
+        Err(_) => {
+            crate::scratch::return_edges(edges);
+            return;
+        }
     };
-
-    // TODO: walk_simple_edges
 
     walk_edges(
         fill_rule,
@@ -193,6 +193,7 @@ pub fn fill_path_impl(
         &mut edges,
         blitter,
     );
+    crate::scratch::return_edges(edges);
 }
 
 // TODO: simplify!

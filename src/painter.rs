@@ -191,7 +191,13 @@ impl PixmapMut<'_> {
     ) {
         // TODO: we probably can use tiler for rect too
         if transform.is_identity() && !DrawTiler::required(self.width(), self.height()) {
-            // TODO: ignore rects outside the pixmap
+            if rect.right() <= 0.0
+                || rect.bottom() <= 0.0
+                || rect.left() >= self.width() as f32
+                || rect.top() >= self.height() as f32
+            {
+                return;
+            }
 
             let clip = self.size().to_screen_int_rect(0, 0);
 
@@ -237,7 +243,13 @@ impl PixmapMut<'_> {
                 return;
             }
 
-            // TODO: ignore paths outside the pixmap
+            if path_bounds.right() <= 0.0
+                || path_bounds.bottom() <= 0.0
+                || path_bounds.left() >= self.width() as f32
+                || path_bounds.top() >= self.height() as f32
+            {
+                return;
+            }
 
             if let Some(tiler) = DrawTiler::new(self.width(), self.height()) {
                 let mut path = path.clone(); // TODO: avoid cloning
@@ -478,6 +490,10 @@ impl PixmapMut<'_> {
         transform: Transform,
         mask: Option<&Mask>,
     ) {
+        if crate::sprite::try_draw_pixmap_fast(self, x, y, pixmap, paint, transform, mask) {
+            return;
+        }
+
         let rect = pixmap.size().to_int_rect(x, y).to_rect();
 
         // TODO: SkSpriteBlitter

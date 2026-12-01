@@ -170,7 +170,7 @@ impl<'a> BaseSuperBlitter<'a> {
 
 struct SuperBlitter<'a> {
     base: BaseSuperBlitter<'a>,
-    runs: AlphaRuns,
+    runs: Option<AlphaRuns>,
     offset_x: usize,
 }
 
@@ -184,24 +184,24 @@ impl<'a> SuperBlitter<'a> {
         let runs_width = base.width;
         Some(SuperBlitter {
             base,
-            runs: AlphaRuns::new(runs_width),
+            runs: Some(crate::scratch::take_alpha_runs(runs_width)),
             offset_x: 0,
         })
     }
 
-    /// Once `runs` contains a complete supersampled row, flush() blits
-    /// it out through the wrapped blitter.
     fn flush(&mut self) {
         if self.base.curr_iy >= self.base.top {
-            if !self.runs.is_empty() {
-                self.base.real_blitter.blit_anti_h(
-                    self.base.left,
-                    u32::try_from(self.base.curr_iy).unwrap(),
-                    &mut self.runs.alpha,
-                    &mut self.runs.runs,
-                );
-                self.runs.reset(self.base.width);
-                self.offset_x = 0;
+            if let Some(runs) = self.runs.as_mut() {
+                if !runs.is_empty() {
+                    self.base.real_blitter.blit_anti_h(
+                        self.base.left,
+                        u32::try_from(self.base.curr_iy).unwrap(),
+                        &mut runs.alpha,
+                        &mut runs.runs,
+                    );
+                    runs.reset(self.base.width);
+                    self.offset_x = 0;
+                }
             }
 
             self.base.curr_iy = self.base.top - 1;
@@ -212,6 +212,9 @@ impl<'a> SuperBlitter<'a> {
 impl Drop for SuperBlitter<'_> {
     fn drop(&mut self) {
         self.flush();
+        if let Some(runs) = self.runs.take() {
+            crate::scratch::return_alpha_runs(runs);
+        }
     }
 }
 
@@ -265,7 +268,7 @@ impl Blitter for SuperBlitter<'_> {
         }
 
         let max_value = u8::try_from((1 << (8 - SHIFT)) - (((y & MASK) + 1) >> SHIFT)).unwrap();
-        self.offset_x = self.runs.add(
+        self.offset_x = self.runs.as_mut().unwrap().add(
             x >> SHIFT,
             coverage_to_partial_alpha(fb),
             n as usize,

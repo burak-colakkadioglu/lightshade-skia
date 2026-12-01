@@ -43,6 +43,17 @@ mod detect {
 
     #[inline(never)]
     fn detect_runtime() -> SimdLevel {
+        if let Ok(val) = std::env::var("LIGHTSHADE_SKIA_SIMD") {
+            match val.as_str() {
+                "baseline" | "sse2" => return SimdLevel::Baseline,
+                "avx2" if std::is_x86_feature_detected!("avx2")
+                    && std::is_x86_feature_detected!("fma") =>
+                {
+                    return SimdLevel::Avx2;
+                }
+                _ => {}
+            }
+        }
         if std::is_x86_feature_detected!("avx512f")
             && std::is_x86_feature_detected!("avx512bw")
             && std::is_x86_feature_detected!("avx512vl")
@@ -213,6 +224,39 @@ mod tests {
 
         let mut src = Pixmap::new(256, 256).unwrap();
         src.fill(Color::from_rgba8(100, 180, 240, 200));
+
+        let mut sprite_src = Pixmap::new(1024, 1024).unwrap();
+        sprite_src.fill(Color::from_rgba8(100, 180, 240, 200));
+        {
+            let run_sprite = |level: SimdLevel, opacity: f32| -> f64 {
+                set_test_override(Some(level));
+                let mut pm = Pixmap::new(1024, 1024).unwrap();
+                let pp = crate::PixmapPaint {
+                    opacity,
+                    blend_mode: BlendMode::SourceOver,
+                    quality: FilterQuality::Nearest,
+                };
+                for _ in 0..5 {
+                    pm.draw_pixmap(0, 0, sprite_src.as_ref(), &pp, Transform::identity(), None);
+                }
+                let iters = 40;
+                let t0 = Instant::now();
+                for _ in 0..iters {
+                    pm.draw_pixmap(0, 0, sprite_src.as_ref(), &pp, Transform::identity(), None);
+                }
+                let ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+                std::hint::black_box(pm.data()[0]);
+                ms
+            };
+            for &(label, op) in &[("sprite_1to1_over_1024", 1.0f32), ("sprite_1to1_opac_1024", 0.7f32)] {
+                let base_ms = run_sprite(SimdLevel::Baseline, op);
+                let fast_ms = run_sprite(detected, op);
+                std::eprintln!(
+                    "{label:26} baseline={base_ms:.3}ms  {detected:?}={fast_ms:.3}ms  speedup={:.2}x",
+                    base_ms / fast_ms
+                );
+            }
+        }
 
         for &(label, force_hq, mode) in &[
             ("lowp_solid_alpha_1024", false, 0u8),
