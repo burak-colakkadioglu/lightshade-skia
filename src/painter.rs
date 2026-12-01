@@ -119,6 +119,33 @@ impl Pixmap {
         self.as_mut().fill_rect(rect, paint, transform, mask);
     }
 
+    #[allow(missing_docs)]
+    pub fn fill_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        paint: &Paint,
+        transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        self.as_mut()
+            .fill_rounded_rect(rect, radius, paint, transform, mask);
+    }
+
+    #[allow(missing_docs)]
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        paint: &Paint,
+        stroke: &Stroke,
+        transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        self.as_mut()
+            .stroke_rounded_rect(rect, radius, paint, stroke, transform, mask);
+    }
+
     /// Draws a filled path onto the pixmap.
     ///
     /// See [`PixmapMut::fill_path`](struct.PixmapMut.html#method.fill_path) for details.
@@ -217,6 +244,31 @@ impl PixmapMut<'_> {
             let path = PathBuilder::from_rect(rect);
             self.fill_path(&path, paint, FillRule::Winding, transform, mask);
         }
+    }
+
+    #[allow(missing_docs)]
+    pub fn fill_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        paint: &Paint,
+        transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        crate::rrect::fill_rounded_rect(self, rect, radius, paint, transform, mask);
+    }
+
+    #[allow(missing_docs)]
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        paint: &Paint,
+        stroke: &Stroke,
+        transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        crate::rrect::stroke_rounded_rect(self, rect, radius, paint, stroke, transform, mask);
     }
 
     /// Draws a filled path onto the pixmap.

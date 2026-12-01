@@ -51,6 +51,7 @@ mod path64;
 mod path_geometry;
 mod pipeline;
 mod pixmap;
+mod rrect;
 mod scan;
 mod scratch;
 mod shaders;
